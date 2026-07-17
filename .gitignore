@@ -1,0 +1,22 @@
+# Workspace-wide ignores (safety net; per-project ignores live in backend/ and frontend/)
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Env files (belt-and-suspenders — real rules are in the sub-project gitignores)
+**/.env
+**/.env.local
+**/.env.*.local
+**/.env.production
+**/.env.development
+!**/.env.example
