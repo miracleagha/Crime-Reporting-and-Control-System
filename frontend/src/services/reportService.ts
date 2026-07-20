@@ -40,6 +40,8 @@ export const reportService = {
 
   getFileUrl(reportId: string, fileName: string): string {
     const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-    return `${baseUrl}/api/v1/files/${reportId}/${fileName}`;
+    const token = localStorage.getItem('access_token');
+    const url = `${baseUrl}/api/v1/files/${reportId}/${fileName}`;
+    return token ? `${url}?token=${encodeURIComponent(token)}` : url;
   },
 };

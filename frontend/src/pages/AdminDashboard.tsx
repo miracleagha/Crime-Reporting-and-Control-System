@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
 import { useAuth } from '@/context/AuthContext';
@@ -8,6 +9,8 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { GlassModal } from '@/components/ui/GlassModal';
 import { SpotlightCard } from '@/components/ui/SpotlightCard';
 import { SkeletonLoader } from '@/components/ui/SkeletonLoader';
+import { MediaThumbnail } from '@/components/ui/MediaThumbnail';
+import { MediaViewer } from '@/components/ui/MediaViewer';
 import { adminService } from '@/services/adminService';
 import { reportService } from '@/services/reportService';
 import {
@@ -81,6 +84,7 @@ export function AdminDashboard() {
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
   const [showReportModal, setShowReportModal] = useState(false);
   const [showMeasureModal, setShowMeasureModal] = useState(false);
+  const [viewerMedia, setViewerMedia] = useState<{ src: string; type: 'image' | 'video'; fileName: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'overview' | 'reports' | 'measures'>('overview');
 
@@ -96,7 +100,22 @@ export function AdminDashboard() {
     description: '',
     implemented_date: '',
     effectiveness_notes: '',
+    report_id: '',
   });
+
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // Sync activeTab with URL path
+  useEffect(() => {
+    if (location.pathname.startsWith('/admin/control-measures')) {
+      setActiveTab('measures');
+    } else if (location.pathname.startsWith('/admin/reports')) {
+      setActiveTab('reports');
+    } else {
+      setActiveTab('overview');
+    }
+  }, [location.pathname]);
 
   useEffect(() => {
     loadData();
@@ -157,10 +176,18 @@ export function AdminDashboard() {
   const handleCreateMeasure = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await adminService.createCrimeControlMeasure(measureForm);
+      // Only send report_id if the admin actually picked one
+      const payload = {
+        title: measureForm.title,
+        description: measureForm.description,
+        implemented_date: measureForm.implemented_date,
+        effectiveness_notes: measureForm.effectiveness_notes || undefined,
+        report_id: measureForm.report_id || undefined,
+      };
+      await adminService.createCrimeControlMeasure(payload);
       toast.success('Control measure created');
       setShowMeasureModal(false);
-      setMeasureForm({ title: '', description: '', implemented_date: '', effectiveness_notes: '' });
+      setMeasureForm({ title: '', description: '', implemented_date: '', effectiveness_notes: '', report_id: '' });
       const measuresData = await adminService.getCrimeControlMeasures();
       setMeasures(measuresData);
     } catch (error: any) {
@@ -204,17 +231,21 @@ export function AdminDashboard() {
 
           {/* Tabs */}
           <div className="flex items-center gap-3 mb-6 overflow-x-auto pb-2">
-            {(['overview', 'reports', 'measures'] as const).map((tab) => (
+            {([
+              { key: 'overview', label: 'Overview', path: '/admin' },
+              { key: 'reports', label: 'All Reports', path: '/admin/reports' },
+              { key: 'measures', label: 'Control Measures', path: '/admin/control-measures' },
+            ] as const).map((tab) => (
               <button
-                key={tab}
-                onClick={() => setActiveTab(tab)}
+                key={tab.key}
+                onClick={() => navigate(tab.path)}
                 className={`px-4 py-2 rounded-lg text-sm whitespace-nowrap transition-all ${
-                  activeTab === tab
+                  activeTab === tab.key
                     ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
                     : 'text-white/50 hover:text-white'
                 }`}
               >
-                {tab === 'overview' ? 'Overview' : tab === 'reports' ? 'All Reports' : 'Control Measures'}
+                {tab.label}
               </button>
             ))}
           </div>
@@ -373,7 +404,7 @@ export function AdminDashboard() {
                       <div className="flex-1">
                         <h3 className="font-medium mb-1">{measure.title}</h3>
                         <p className="text-sm text-white/50 leading-relaxed">{measure.description}</p>
-                        <div className="flex items-center gap-4 mt-3">
+                        <div className="flex items-center gap-4 mt-3 flex-wrap">
                           <span className="tech-label text-white/30">
                             Implemented: {format(new Date(measure.implemented_date), 'MMM dd, yyyy')}
                           </span>
@@ -381,6 +412,20 @@ export function AdminDashboard() {
                             By: {measure.created_by_name}
                           </span>
                         </div>
+                        {measure.report_id && (
+                          <button
+                            onClick={() => handleViewReport(measure.report_id!)}
+                            className="mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs hover:bg-emerald-500/20 transition-colors"
+                            title="Open referenced report"
+                          >
+                            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                            </svg>
+                            <span className="truncate max-w-[280px]">
+                              {measure.report_summary || `Report ${measure.report_id.slice(-8)}`}
+                            </span>
+                          </button>
+                        )}
                         {measure.effectiveness_notes && (
                           <p className="text-xs text-emerald-400/60 mt-2 italic">{measure.effectiveness_notes}</p>
                         )}
@@ -445,23 +490,20 @@ export function AdminDashboard() {
               <div>
                 <p className="tech-label text-white/40 mb-3">Evidence ({selectedReport.media_files.length} files)</p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {selectedReport.media_files.map((file, i) => (
-                    <div key={i} className="glass rounded-lg overflow-hidden">
-                      {file.file_type === 'image' ? (
-                        <img
-                          src={reportService.getFileUrl(selectedReport.id, file.file_name)}
-                          alt={file.file_name}
-                          className="w-full h-28 object-cover"
-                        />
-                      ) : (
-                        <video
-                          src={reportService.getFileUrl(selectedReport.id, file.file_name)}
-                          controls
-                          className="w-full h-28 object-cover"
-                        />
-                      )}
-                    </div>
-                  ))}
+                  {selectedReport.media_files.map((file, i) => {
+                    const src = reportService.getFileUrl(selectedReport.id, file.file_name);
+                    return (
+                      <MediaThumbnail
+                        key={i}
+                        src={src}
+                        type={file.file_type as 'image' | 'video'}
+                        fileName={file.file_name}
+                        onClick={() =>
+                          setViewerMedia({ src, type: file.file_type as 'image' | 'video', fileName: file.file_name })
+                        }
+                      />
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -551,6 +593,25 @@ export function AdminDashboard() {
               placeholder="Optional notes on effectiveness"
             />
           </div>
+          <div>
+            <label className="tech-label text-white/40 block mb-2">
+              Referenced Report <span className="text-white/30 normal-case tracking-normal">(optional)</span>
+            </label>
+            <select
+              value={measureForm.report_id}
+              onChange={(e) => setMeasureForm({ ...measureForm, report_id: e.target.value })}
+              className="w-full px-4 py-3 rounded-lg bg-white/5 border border-white/10 text-white focus:border-emerald-500/50 focus:outline-none transition-all"
+            >
+              <option value="" className="bg-[#0a0a0a]">None — general measure</option>
+              {reports.map((r) => (
+                <option key={r.id} value={r.id} className="bg-[#0a0a0a]">
+                  {r.crime_type.replace('_', '-')} · {r.location.slice(0, 30)}
+                  {r.location.length > 30 ? '…' : ''} · {format(new Date(r.incident_date), 'MMM dd, yyyy')}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-white/30 mt-1">Link this measure to a specific report it addresses.</p>
+          </div>
           <button
             type="submit"
             className="w-full py-3 rounded-lg bg-emerald-500 text-black font-medium btn-glow hover:bg-emerald-400 transition-all"
@@ -559,6 +620,15 @@ export function AdminDashboard() {
           </button>
         </form>
       </GlassModal>
+
+      {/* Fullscreen media viewer */}
+      <MediaViewer
+        isOpen={viewerMedia !== null}
+        onClose={() => setViewerMedia(null)}
+        src={viewerMedia?.src || ''}
+        type={viewerMedia?.type || 'image'}
+        fileName={viewerMedia?.fileName}
+      />
     </div>
   );
 }

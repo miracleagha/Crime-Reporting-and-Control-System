@@ -105,6 +105,8 @@ export interface CrimeControlMeasure {
   description: string;
   implemented_date: string;
   effectiveness_notes?: string;
+  report_id?: string;
+  report_summary?: string;
   created_by: string;
   created_by_name: string;
   created_at: string;
@@ -115,6 +117,7 @@ export interface CrimeControlCreate {
   description: string;
   implemented_date: string;
   effectiveness_notes?: string;
+  report_id?: string;
 }
 
 // Dashboard Stats

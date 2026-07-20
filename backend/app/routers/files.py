@@ -1,13 +1,12 @@
 """File serving router with streaming support."""
 
 import os
-from typing import Optional
 
 from beanie import PydanticObjectId
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import FileResponse, StreamingResponse
 
-from app.dependencies.auth import get_current_user
+from app.dependencies.auth import get_current_user_from_token
 from app.models.crime_report import CrimeReport
 from app.models.user import User
 from app.config import get_settings
@@ -38,18 +37,12 @@ def _is_video(filename: str) -> bool:
     return ext in {".mp4", ".mov", ".avi"}
 
 
-@router.get(
-    "/{report_id}/{file_name}",
-    summary="Serve uploaded files",
-    description="Serve uploaded media files. Supports range requests for video streaming.",
-)
-async def serve_file(
+async def _resolve_media_file(
     report_id: str,
     file_name: str,
-    request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User,
 ):
-    """Serve uploaded files with ownership verification and video streaming."""
+    """Look up the report/media file and verify access. Shared by GET and HEAD."""
     try:
         oid = PydanticObjectId(report_id)
     except Exception:
@@ -93,6 +86,71 @@ async def serve_file(
             detail="File not found on disk",
         )
 
+    return media_file, file_path
+
+
+def _parse_range_header(range_header: str, file_size: int) -> tuple:
+    """Parse a single-range 'bytes=start-end' header. Returns (start, end) or None if invalid."""
+    try:
+        range_str = range_header.replace("bytes=", "").strip()
+        # Only support a single range; ignore extra ranges after a comma.
+        first_range = range_str.split(",")[0]
+        range_parts = first_range.split("-")
+        start_str, end_str = range_parts[0].strip(), range_parts[1].strip()
+
+        if start_str == "":
+            # Suffix range like "bytes=-500" (last 500 bytes)
+            suffix_len = int(end_str)
+            start = max(file_size - suffix_len, 0)
+            end = file_size - 1
+        else:
+            start = int(start_str)
+            end = int(end_str) if end_str else file_size - 1
+
+        end = min(end, file_size - 1)
+        if start < 0 or start >= file_size or start > end:
+            return None
+        return start, end
+    except (ValueError, IndexError):
+        return None
+
+
+@router.head(
+    "/{report_id}/{file_name}",
+    summary="Check file metadata (headers only)",
+    description="Same as GET but without a response body. Used by browsers/video players to probe file size and range support.",
+)
+async def head_file(
+    report_id: str,
+    file_name: str,
+    current_user: User = Depends(get_current_user_from_token),
+):
+    """HEAD variant of serve_file — returns headers only, no body."""
+    media_file, file_path = await _resolve_media_file(report_id, file_name, current_user)
+    file_size = os.path.getsize(file_path)
+
+    return Response(
+        headers={
+            "Content-Type": media_file.mime_type,
+            "Content-Length": str(file_size),
+            "Accept-Ranges": "bytes",
+        },
+    )
+
+
+@router.get(
+    "/{report_id}/{file_name}",
+    summary="Serve uploaded files",
+    description="Serve uploaded media files. Supports range requests for video streaming. Auth via header or ?token= query param.",
+)
+async def serve_file(
+    report_id: str,
+    file_name: str,
+    request: Request,
+    current_user: User = Depends(get_current_user_from_token),
+):
+    """Serve uploaded files with ownership verification and video streaming."""
+    media_file, file_path = await _resolve_media_file(report_id, file_name, current_user)
     mime_type = media_file.mime_type
 
     # Video streaming with range request support
@@ -101,18 +159,15 @@ async def serve_file(
         range_header = request.headers.get("range")
 
         if range_header:
-            # Parse range header
-            range_str = range_header.replace("bytes=", "")
-            range_parts = range_str.split("-")
-            start = int(range_parts[0])
-            end = int(range_parts[1]) if range_parts[1] else file_size - 1
-
-            if start >= file_size:
+            parsed = _parse_range_header(range_header, file_size)
+            if parsed is None:
                 raise HTTPException(
                     status_code=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
                     detail="Range not satisfiable",
+                    headers={"Content-Range": f"bytes */{file_size}"},
                 )
 
+            start, end = parsed
             chunk_size = end - start + 1
 
             def iterfile():
@@ -120,7 +175,7 @@ async def serve_file(
                     f.seek(start)
                     remaining = chunk_size
                     while remaining > 0:
-                        read_size = min(8192, remaining)
+                        read_size = min(65536, remaining)
                         data = f.read(read_size)
                         if not data:
                             break

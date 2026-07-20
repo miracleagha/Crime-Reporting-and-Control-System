@@ -5,7 +5,7 @@ from typing import Optional
 
 import bcrypt
 from beanie import PydanticObjectId
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 
@@ -55,6 +55,48 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        user_id: str = payload.get("sub")
+        if user_id is None:
+            raise credentials_exception
+    except JWTError:
+        raise credentials_exception
+
+    user = await User.get(PydanticObjectId(user_id))
+    if user is None or not user.is_active:
+        raise credentials_exception
+    return user
+
+
+async def get_current_user_from_token(
+    request: Request,
+) -> User:
+    """Authenticate from Authorization header OR ?token= query param.
+
+    Useful for endpoints where the browser fetches resources directly (img/video src)
+    and can't set custom headers.
+    """
+    settings = get_settings()
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+    # Try Authorization header first
+    token: Optional[str] = None
+    auth_header = request.headers.get("authorization")
+    if auth_header and auth_header.lower().startswith("bearer "):
+        token = auth_header[7:]
+
+    # Fall back to query param
+    if not token:
+        token = request.query_params.get("token")
+
+    if not token:
+        raise credentials_exception
+
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
         user_id: str = payload.get("sub")

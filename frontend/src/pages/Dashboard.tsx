@@ -8,6 +8,8 @@ import { StatusBadge } from '@/components/ui/StatusBadge';
 import { FileUploadZone } from '@/components/ui/FileUploadZone';
 import { GlassModal } from '@/components/ui/GlassModal';
 import { SkeletonLoader } from '@/components/ui/SkeletonLoader';
+import { MediaThumbnail } from '@/components/ui/MediaThumbnail';
+import { MediaViewer } from '@/components/ui/MediaViewer';
 import { reportService } from '@/services/reportService';
 import { Report, ReportListItem, CrimeType } from '@/types';
 import { format } from 'date-fns';
@@ -40,6 +42,7 @@ export function Dashboard() {
   const [selectedReport, setSelectedReport] = useState<Report | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [viewerMedia, setViewerMedia] = useState<{ src: string; type: 'image' | 'video'; fileName: string } | null>(null);
 
   // Form state
   const [formData, setFormData] = useState({
@@ -354,30 +357,36 @@ export function Dashboard() {
             {selectedReport.media_files.length > 0 && (
               <div>
                 <p className="tech-label text-white/40 mb-3">Evidence ({selectedReport.media_files.length} files)</p>
-                <div className="grid grid-cols-2 gap-3">
-                  {selectedReport.media_files.map((file, i) => (
-                    <div key={i} className="glass rounded-lg overflow-hidden">
-                      {file.file_type === 'image' ? (
-                        <img
-                          src={reportService.getFileUrl(selectedReport.id, file.file_name)}
-                          alt={file.file_name}
-                          className="w-full h-32 object-cover"
-                        />
-                      ) : (
-                        <video
-                          src={reportService.getFileUrl(selectedReport.id, file.file_name)}
-                          controls
-                          className="w-full h-32 object-cover"
-                        />
-                      )}
-                    </div>
-                  ))}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {selectedReport.media_files.map((file, i) => {
+                    const src = reportService.getFileUrl(selectedReport.id, file.file_name);
+                    return (
+                      <MediaThumbnail
+                        key={i}
+                        src={src}
+                        type={file.file_type as 'image' | 'video'}
+                        fileName={file.file_name}
+                        onClick={() =>
+                          setViewerMedia({ src, type: file.file_type as 'image' | 'video', fileName: file.file_name })
+                        }
+                      />
+                    );
+                  })}
                 </div>
               </div>
             )}
           </div>
         )}
       </GlassModal>
+
+      {/* Fullscreen media viewer */}
+      <MediaViewer
+        isOpen={viewerMedia !== null}
+        onClose={() => setViewerMedia(null)}
+        src={viewerMedia?.src || ''}
+        type={viewerMedia?.type || 'image'}
+        fileName={viewerMedia?.fileName}
+      />
     </div>
   );
 }

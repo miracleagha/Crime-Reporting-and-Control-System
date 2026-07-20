@@ -13,6 +13,10 @@ class CrimeControlCreate(BaseModel):
     description: str = Field(min_length=10, max_length=5000)
     implemented_date: date
     effectiveness_notes: Optional[str] = Field(None, max_length=2000)
+    report_id: Optional[str] = Field(
+        None,
+        description="Optional MongoDB ObjectId of a report this measure addresses.",
+    )
 
 
 class CrimeControlUpdate(BaseModel):
@@ -22,6 +26,11 @@ class CrimeControlUpdate(BaseModel):
     description: Optional[str] = Field(None, min_length=10, max_length=5000)
     implemented_date: Optional[date] = None
     effectiveness_notes: Optional[str] = Field(None, max_length=2000)
+    # Use an empty string to explicitly clear the reference; None means "unchanged".
+    report_id: Optional[str] = Field(
+        None,
+        description="Report reference. Pass an empty string to clear an existing link.",
+    )
 
 
 class CrimeControlResponse(BaseModel):
@@ -32,6 +41,8 @@ class CrimeControlResponse(BaseModel):
     description: str
     implemented_date: date
     effectiveness_notes: Optional[str] = None
+    report_id: Optional[str] = None
+    report_summary: Optional[str] = None
     created_by: str
     created_by_name: str
     created_at: datetime

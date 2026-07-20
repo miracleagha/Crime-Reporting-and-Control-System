@@ -22,6 +22,47 @@ from app.services.report_service import _report_to_list_item
 router = APIRouter(prefix="/api/v1/admin", tags=["Admin"])
 
 
+def _measure_to_response(m: CrimeControlMeasure) -> CrimeControlResponse:
+    """Serialize a CrimeControlMeasure document to its response schema."""
+    return CrimeControlResponse(
+        id=str(m.id),
+        title=m.title,
+        description=m.description,
+        implemented_date=m.implemented_date,
+        effectiveness_notes=m.effectiveness_notes,
+        report_id=str(m.report_id) if m.report_id else None,
+        report_summary=m.report_summary,
+        created_by=str(m.created_by),
+        created_by_name=m.created_by_name,
+        created_at=m.created_at,
+    )
+
+
+async def _resolve_report_reference(report_id: str) -> tuple[PydanticObjectId, str]:
+    """Validate a report id and build a short display summary.
+
+    Returns (report_oid, summary). Raises 400/404 if invalid or missing.
+    """
+    try:
+        oid = PydanticObjectId(report_id)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid report_id",
+        )
+
+    report = await CrimeReport.get(oid)
+    if not report or not report.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Referenced report not found",
+        )
+
+    crime_type_display = report.crime_type.replace("_", "-")
+    summary = f"{crime_type_display} · {report.location} · {report.incident_date.isoformat()}"
+    return oid, summary
+
+
 @router.get(
     "/dashboard-stats",
     response_model=DashboardStats,
@@ -150,19 +191,7 @@ async def filter_reports(
 async def list_crime_control_measures(admin: User = Depends(require_admin)):
     """List all crime control measures."""
     measures = await CrimeControlMeasure.find().sort("-implemented_date").to_list()
-    return [
-        CrimeControlResponse(
-            id=str(m.id),
-            title=m.title,
-            description=m.description,
-            implemented_date=m.implemented_date,
-            effectiveness_notes=m.effectiveness_notes,
-            created_by=str(m.created_by),
-            created_by_name=m.created_by_name,
-            created_at=m.created_at,
-        )
-        for m in measures
-    ]
+    return [_measure_to_response(m) for m in measures]
 
 
 @router.post(
@@ -176,27 +205,25 @@ async def create_crime_control_measure(
     admin: User = Depends(require_admin),
 ):
     """Create a new crime control measure."""
+    report_oid: Optional[PydanticObjectId] = None
+    report_summary: Optional[str] = None
+    if data.report_id:
+        report_oid, report_summary = await _resolve_report_reference(data.report_id)
+
     measure = CrimeControlMeasure(
         title=data.title,
         description=data.description,
         implemented_date=data.implemented_date,
         effectiveness_notes=data.effectiveness_notes,
+        report_id=report_oid,
+        report_summary=report_summary,
         created_by=admin.id,
         created_by_name=admin.full_name,
         created_at=datetime.utcnow(),
     )
     await measure.insert()
 
-    return CrimeControlResponse(
-        id=str(measure.id),
-        title=measure.title,
-        description=measure.description,
-        implemented_date=measure.implemented_date,
-        effectiveness_notes=measure.effectiveness_notes,
-        created_by=str(measure.created_by),
-        created_by_name=measure.created_by_name,
-        created_at=measure.created_at,
-    )
+    return _measure_to_response(measure)
 
 
 @router.put(
@@ -234,18 +261,19 @@ async def update_crime_control_measure(
     if data.effectiveness_notes is not None:
         measure.effectiveness_notes = data.effectiveness_notes
 
+    # report_id: None → unchanged; empty string → clear; non-empty → set/replace.
+    if data.report_id is not None:
+        if data.report_id == "":
+            measure.report_id = None
+            measure.report_summary = None
+        else:
+            report_oid, report_summary = await _resolve_report_reference(data.report_id)
+            measure.report_id = report_oid
+            measure.report_summary = report_summary
+
     await measure.save()
 
-    return CrimeControlResponse(
-        id=str(measure.id),
-        title=measure.title,
-        description=measure.description,
-        implemented_date=measure.implemented_date,
-        effectiveness_notes=measure.effectiveness_notes,
-        created_by=str(measure.created_by),
-        created_by_name=measure.created_by_name,
-        created_at=measure.created_at,
-    )
+    return _measure_to_response(measure)
 
 
 @router.delete(
