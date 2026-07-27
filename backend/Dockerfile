@@ -1,25 +1,17 @@
-FROM python:3.11-slim
+FROM node:20-alpine
 
 WORKDIR /app
 
-# Install system dependencies for python-magic
-RUN apt-get update && apt-get install -y \
-    libmagic1 \
-    && rm -rf /var/lib/apt/lists/*
+# Install production deps first for better layer caching
+COPY package.json package-lock.json* ./
+RUN npm install --omit=dev
 
-# Copy requirements and install dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy application code
+# Copy source
 COPY . .
 
-# Create uploads directory
+# Ensure uploads directory exists
 RUN mkdir -p uploads/reports
 
-# Expose port
 EXPOSE 8000
 
-# Run with uvicorn
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
-# uvicorn app.main:app --host 0.0.0.0 --port 8000
+CMD ["node", "src/server.js"]
